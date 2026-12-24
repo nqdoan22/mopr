@@ -1,6 +1,7 @@
 package com.example.myapplication.features.chat.data;
 
 import android.content.Context;
+import android.util.Log;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -16,6 +17,7 @@ import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FieldValue;
 import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.FirebaseFirestoreException;
 import com.google.firebase.firestore.QuerySnapshot;
 import com.google.firebase.firestore.WriteBatch;
 
@@ -26,6 +28,8 @@ import java.util.Map;
 
 /** Toàn bộ truy cập Firestore của chat trong phạm vi một khu trọ. */
 public class ChatRepository {
+
+    private static final String TAG = "ChatRepository";
 
     /** Thông tin người đang đăng nhập trong khu trọ hiện tại. */
     public static final class Session {
@@ -57,7 +61,17 @@ public class ChatRepository {
 
     private final FirebaseFirestore db = FirebaseFirestore.getInstance();
 
-    /** Nạp ngữ cảnh chat. onError nếu tài khoản chưa thuộc khu trọ nào. */
+    /** Tài khoản thật sự chưa thuộc khu trọ nào (khác với lỗi mạng hay lỗi quyền). */
+    public static final class NoTenantException extends Exception {
+        NoTenantException(@NonNull String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * Nạp ngữ cảnh chat. Thử lần lượt khu trọ đang lưu trên máy, trong hồ sơ, rồi khu trọ do
+     * chính tài khoản làm chủ; chủ trọ bị thiếu membership thì được khôi phục.
+     */
     public void openSession(@NonNull Context context,
             @NonNull FirebaseUser user,
             @NonNull Callback<Session> onReady,
@@ -67,43 +81,144 @@ public class ChatRepository {
 
         db.collection("users").document(user.getUid()).get().addOnCompleteListener(userTask -> {
             DocumentSnapshot userDoc = userTask.isSuccessful() ? userTask.getResult() : null;
-            String tenantId = trim(TenantSession.getActiveTenantId());
-            if (tenantId.isEmpty() && userDoc != null) {
-                tenantId = trim(userDoc.getString("activeTenantId"));
-                if (!tenantId.isEmpty()) {
-                    TenantSession.setActiveTenantId(appContext, tenantId);
-                }
+            List<String> candidates = new ArrayList<>();
+            addCandidate(candidates, TenantSession.getActiveTenantId());
+            if (userDoc != null) {
+                addCandidate(candidates, userDoc.getString("activeTenantId"));
             }
-            if (tenantId.isEmpty()) {
-                onError.onResult(new IllegalStateException("No active tenant"));
-                return;
-            }
-            loadSession(tenantId, user, resolveOwnName(user, userDoc), onReady, onError);
+            boolean owner = userDoc != null && "OWNER".equalsIgnoreCase(trim(userDoc.getString("primaryRole")));
+            Attempt attempt = new Attempt(appContext, user, resolveOwnName(user, userDoc), owner,
+                    candidates, onReady, onError);
+            tryCandidate(attempt, 0);
         });
     }
 
-    private void loadSession(String tenantId,
-            FirebaseUser user,
-            String userName,
-            Callback<Session> onReady,
-            Callback<Exception> onError) {
-        String uid = user.getUid();
-        tenant(tenantId).collection("members").document(uid).get()
-                .addOnSuccessListener(memberDoc -> {
-                    if (!memberDoc.exists()) {
-                        onError.onResult(new IllegalStateException("Not a member"));
+    private static final class Attempt {
+        final Context context;
+        final FirebaseUser user;
+        final String userName;
+        final boolean owner;
+        final List<String> candidates;
+        final Callback<Session> onReady;
+        final Callback<Exception> onError;
+        boolean searchedOwned;
+
+        Attempt(Context context, FirebaseUser user, String userName, boolean owner, List<String> candidates,
+                Callback<Session> onReady, Callback<Exception> onError) {
+            this.context = context;
+            this.user = user;
+            this.userName = userName;
+            this.owner = owner;
+            this.candidates = candidates;
+            this.onReady = onReady;
+            this.onError = onError;
+        }
+    }
+
+    private void tryCandidate(Attempt attempt, int index) {
+        if (index >= attempt.candidates.size()) {
+            searchOwnedTenant(attempt);
+            return;
+        }
+        String tenantId = attempt.candidates.get(index);
+        DocumentReference member = tenant(tenantId).collection("members").document(attempt.user.getUid());
+        member.get().addOnCompleteListener(task -> {
+            if (task.isSuccessful() && task.getResult().exists()) {
+                useTenant(attempt, tenantId, task.getResult());
+                return;
+            }
+            if (!task.isSuccessful() && !isPermissionDenied(task.getException())) {
+                attempt.onError.onResult(task.getException());
+                return;
+            }
+            Log.w(TAG, "Không có membership tại " + member.getPath(), task.getException());
+            if (!attempt.owner) {
+                tryCandidate(attempt, index + 1);
+                return;
+            }
+            // Rules chỉ cho tạo membership OWNER khi tenants/{id}.ownerUid đúng là tài khoản này.
+            member.set(ownerMembership(attempt.user.getUid()))
+                    .continueWithTask(write -> {
+                        if (!write.isSuccessful()) {
+                            return Tasks.forException(write.getException());
+                        }
+                        return member.get();
+                    })
+                    .addOnSuccessListener(doc -> useTenant(attempt, tenantId, doc))
+                    .addOnFailureListener(e -> {
+                        Log.w(TAG, "Không khôi phục được membership tại " + member.getPath(), e);
+                        tryCandidate(attempt, index + 1);
+                    });
+        });
+    }
+
+    private void searchOwnedTenant(Attempt attempt) {
+        NoTenantException none = new NoTenantException("Không tìm thấy khu trọ cho uid " + attempt.user.getUid()
+                + ", đã thử " + attempt.candidates);
+        if (attempt.searchedOwned) {
+            attempt.onError.onResult(none);
+            return;
+        }
+        attempt.searchedOwned = true;
+        db.collection("tenants").whereEqualTo("ownerUid", attempt.user.getUid()).limit(1).get()
+                .addOnSuccessListener(qs -> {
+                    if (qs.isEmpty() || attempt.candidates.contains(qs.getDocuments().get(0).getId())) {
+                        attempt.onError.onResult(none);
                         return;
                     }
-                    String role = trim(memberDoc.getString("role"));
-                    String roomId = trim(memberDoc.getString("roomId"));
-                    ChatDirectory directory = new ChatDirectory();
-                    Session session = new Session(tenantId, uid, role, roomId, userName, directory);
-                    if (userName != null) {
-                        publishProfile(tenantId, uid, userName);
-                    }
-                    loadDirectory(session, () -> onReady.onResult(session));
+                    attempt.candidates.add(qs.getDocuments().get(0).getId());
+                    tryCandidate(attempt, attempt.candidates.size() - 1);
                 })
-                .addOnFailureListener(onError::onResult);
+                .addOnFailureListener(e -> attempt.onError.onResult(none));
+    }
+
+    private void useTenant(Attempt attempt, String tenantId, DocumentSnapshot memberDoc) {
+        TenantSession.setActiveTenantId(attempt.context, tenantId);
+        String uid = attempt.user.getUid();
+        Session session = new Session(tenantId, uid, trim(memberDoc.getString("role")),
+                trim(memberDoc.getString("roomId")), attempt.userName, new ChatDirectory());
+        if (attempt.userName != null) {
+            publishProfile(tenantId, uid, attempt.userName);
+        }
+        loadDirectory(session, () -> attempt.onReady.onResult(session));
+    }
+
+    private static Map<String, Object> ownerMembership(String uid) {
+        Timestamp now = Timestamp.now();
+        Map<String, Object> member = new HashMap<>();
+        member.put("uid", uid);
+        member.put("role", "OWNER");
+        member.put("status", "ACTIVE");
+        member.put("assignedHouseIds", new ArrayList<String>());
+        member.put("assignedRoomIds", new ArrayList<String>());
+        member.put("createdAt", now);
+        member.put("updatedAt", now);
+        return member;
+    }
+
+    private static void addCandidate(List<String> candidates, @Nullable String tenantId) {
+        String safe = trim(tenantId);
+        if (!safe.isEmpty() && !candidates.contains(safe)) {
+            candidates.add(safe);
+        }
+    }
+
+    private static boolean isPermissionDenied(@Nullable Exception e) {
+        return e instanceof FirebaseFirestoreException
+                && ((FirebaseFirestoreException) e).getCode() == FirebaseFirestoreException.Code.PERMISSION_DENIED;
+    }
+
+    /** Thông báo cho người dùng, kèm mã lỗi để còn lần ra nguyên nhân. */
+    @NonNull
+    public static String describeError(@NonNull Context context, @NonNull Exception e) {
+        Log.w(TAG, "Không mở được chat", e);
+        if (e instanceof NoTenantException) {
+            return context.getString(R.string.no_active_tenant);
+        }
+        String message = context.getString(R.string.chat_load_failed);
+        return e instanceof FirebaseFirestoreException
+                ? message + " (" + ((FirebaseFirestoreException) e).getCode() + ")"
+                : message;
     }
 
     /** Từng nguồn được phép thất bại riêng: khi đó tên hiển thị dùng phương án dự phòng. */

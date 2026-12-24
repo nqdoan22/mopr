@@ -57,8 +57,10 @@ public class ChatRoomActivity extends AppCompatActivity {
         }
 
         NotificationDisplayUtil.requestPermissionIfNeeded(this);
-        repository.openSession(this, user, this::loadConversation,
-                e -> closeWith(R.string.no_active_tenant));
+        repository.openSession(this, user, this::loadConversation, e -> {
+            Toast.makeText(this, ChatRepository.describeError(this, e), Toast.LENGTH_LONG).show();
+            finish();
+        });
     }
 
     private void loadConversation(@NonNull ChatRepository.Session session) {

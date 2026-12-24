@@ -118,7 +118,10 @@ public class ChatHubActivity extends AppCompatActivity {
         }
 
         NotificationDisplayUtil.requestPermissionIfNeeded(this);
-        repository.openSession(this, user, this::onSessionReady, e -> closeWithNoTenant());
+        repository.openSession(this, user, this::onSessionReady, e -> {
+            Toast.makeText(this, ChatRepository.describeError(this, e), Toast.LENGTH_LONG).show();
+            finish();
+        });
     }
 
     private void applyTenantHeader(MaterialToolbar toolbar) {
