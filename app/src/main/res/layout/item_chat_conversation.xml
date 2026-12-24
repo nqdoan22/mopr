@@ -18,6 +18,7 @@
             android:id="@+id/tvConversationTitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_toStartOf="@+id/tvConversationUnreadBadge"
             android:textColor="#1F1F1F"
             android:textSize="16sp"
             android:textStyle="bold" />
@@ -48,6 +49,16 @@
             android:maxLines="2"
             android:textColor="#5F6368"
             android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/tvConversationTime"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_alignParentEnd="true"
+            android:layout_below="@id/tvConversationSubtitle"
+            android:layout_marginTop="4dp"
+            android:textColor="#6F7D90"
+            android:textSize="11sp" />
     </RelativeLayout>
 
 </com.google.android.material.card.MaterialCardView>

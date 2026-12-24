@@ -40,6 +40,16 @@ public final class ScreenUiHelper {
         });
     }
 
+    /** Chừa chỗ cho thanh điều hướng và bàn phím ở cạnh dưới. */
+    public static void applyBottomInset(@NonNull View target) {
+        ViewCompat.setOnApplyWindowInsetsListener(target, (v, insets) -> {
+            Insets bars = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.ime());
+            v.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), bars.bottom);
+            return insets;
+        });
+    }
+
     public static void setupBackToolbar(@NonNull AppCompatActivity activity,
             @NonNull Toolbar toolbar,
             @Nullable String title) {

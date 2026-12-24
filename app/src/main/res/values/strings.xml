@@ -1376,5 +1376,13 @@
     <string name="notification_center_title">Trung tâm thông báo</string>
     <string name="chat_notification_channel_name">Thông báo tin nhắn</string>
     <string name="chat_notification_channel_description">Thông báo realtime cho tin nhắn và nhắc việc</string>
+    <string name="chat_no_messages">Chưa có tin nhắn</string>
+    <string name="chat_no_conversations">Chưa có cuộc trò chuyện nào</string>
+    <string name="chat_sending">Đang gửi…</string>
+    <string name="chat_load_failed">Không tải được trò chuyện. Vui lòng thử lại.</string>
+    <string name="chat_you_prefix">Bạn: %1$s</string>
+    <string name="chat_name_landlord">Chủ trọ</string>
+    <string name="chat_name_room_guest">Khách phòng %1$s</string>
+    <string name="chat_name_member">Thành viên</string>
 </resources>
 
