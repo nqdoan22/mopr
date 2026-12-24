@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "516939487947",
+    "project_id": "mopr-cbda0",
+    "storage_bucket": "mopr-cbda0.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:516939487947:android:4478a101b1a48a1cec194e",
+        "android_client_info": {
+          "package_name": "com.example.myapplication"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBPsIU6Sw2Px1LcsaOqIhuCpd-Rx7-EAWU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

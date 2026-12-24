@@ -1,0 +1,84 @@
+# ==================== Bí mật: KHÔNG BAO GIỜ commit ====================
+# Khoá quản trị Firebase (toàn quyền trên project)
+**/serviceAccountKey*.json
+**/*-firebase-adminsdk-*.json
+# Khoá ký ứng dụng
+*.jks
+*.keystore
+keystore.properties
+# Biến môi trường
+.env
+.env.*
+!.env.example
+
+# app/google-services.json được giữ lại có chủ đích: cần có để build,
+# và chỉ chứa thông tin phía client. Bỏ dấu # nếu muốn mỗi người tự tải.
+# app/google-services.json
+
+# ==================== Android / Gradle ====================
+.gradle/
+.kotlin/
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.hprof
+local.properties
+# Tự sinh bởi lệnh updateDaemonJvm
+gradle/gradle-daemon-jvm.properties
+
+# ==================== IDE và hệ điều hành ====================
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ==================== Node.js / Firebase CLI ====================
+node_modules/
+.firebase/
+firebase-debug*.log
+firestore-debug*.log
+ui-debug*.log
+*.local
+
+# ==================== Log và file tạm ====================
+*.log
+*.tmp
+*.bak
+*.swp
+~$*
+
+# ==================== Báo cáo LaTeX ====================
+*.aux
+*.toc
+*.lof
+*.lot
+*.out
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.xdv
+
+# ==================== Không thuộc mã nguồn ====================
+# Slide bài giảng và bản nén của nó
+/Slide/
+/Slide.zip
+# Bản sao mã nguồn cũ (đã có lịch sử Git thay thế)
+/recovery/
+# File nháp sinh ra trong lúc dịch và tái cấu trúc
+/UTF8
+/fix.js
+/update.js
+/log_home_menu.txt
+/ALL_NEW_STRINGS.txt
+/project_file_summary.txt
+/refactoring_summary.txt
+/vietnamese_extract.csv
+/vietnamese_strings.json
+/vietnamese_strings_report.txt
