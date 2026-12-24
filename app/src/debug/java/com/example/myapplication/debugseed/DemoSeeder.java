@@ -7,6 +7,8 @@ import com.example.myapplication.core.constants.TenantRoles;
 import com.example.myapplication.core.constants.TicketStatus;
 import com.example.myapplication.core.constants.WaterCalculationMode;
 import com.example.myapplication.domain.Invoice;
+import com.example.myapplication.features.chat.data.ChatLogic;
+import com.example.myapplication.features.chat.data.ChatRepository;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
 import com.google.firebase.Timestamp;
@@ -23,9 +25,11 @@ import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -98,7 +102,11 @@ public final class DemoSeeder {
             seedProperty();
             seedContracts(renterUid);
             seedExpensesAndTicket(renterUid);
-            boolean newChat = createChat(ownerUid, ownerName, renterUid);
+            logger.log("  Trò chuyện mẫu...");
+            List<ChatThread> threads = chatThreads(tenantId, ownerUid, renterUid);
+            createThreads(threads, ownerUid);
+            publishChatProfile(ownerUid, ownerName);
+            seedMessages(threads, ownerUid, ownerName, true);
             String inviteCode = linkRenterOrInvite(ownerUid, renterUid);
 
             logger.log("3/3 Khách thuê vào phòng 101...");
@@ -115,9 +123,8 @@ public final class DemoSeeder {
                     "phoneNumber", RENTER_PHONE, "personalId", RENTER_ID_NUMBER,
                     "primaryRole", TenantRoles.TENANT, "activeTenantId", tenantId,
                     "activeContractMemberRole", "REPRESENTATIVE", "updatedAt", now));
-            if (newChat) {
-                sendMessage(ownerUid, renterUid, renterUid, RENTER_NAME, "Dạ em nhận được rồi ạ.");
-            }
+            publishChatProfile(renterUid, RENTER_NAME);
+            seedMessages(threads, renterUid, RENTER_NAME, false);
 
             logger.log("\nXONG: đã ghi " + written + " document.");
             logger.log("Chủ trọ: " + ownerEmail);
@@ -348,42 +355,139 @@ public final class DemoSeeder {
 
     // ------------------------------------------------------------ Chat
 
-    /** Trả về true nếu vừa tạo mới. Rules không cho sửa tin nhắn cũ nên chỉ gửi khi tạo mới. */
-    private boolean createChat(String ownerUid, String ownerName, String renterUid) throws Exception {
-        List<String> pair = pair(ownerUid, renterUid);
-        DocumentReference chat = chat(ownerUid, renterUid);
-        // Dùng truy vấn vì rules từ chối đọc thẳng một cuộc trò chuyện chưa tồn tại.
-        for (DocumentSnapshot doc : await(tenant.collection("chat_conversations")
-                .whereArrayContains("participantIds", ownerUid).get()).getDocuments()) {
-            if (doc.getId().equals(chat.getId())) {
-                return false;
+    private static final class Line {
+        final boolean fromOwner;
+        final int minutesAgo;
+        final String text;
+
+        Line(boolean fromOwner, int minutesAgo, String text) {
+            this.fromOwner = fromOwner;
+            this.minutesAgo = minutesAgo;
+            this.text = text;
+        }
+    }
+
+    private static final class ChatThread {
+        final String id;
+        final String type;
+        final String roomId;
+        final String title;
+        final List<String> participants;
+        final List<Line> lines;
+
+        ChatThread(String id, String type, String roomId, String title, List<String> participants, Line... lines) {
+            this.id = id;
+            this.type = type;
+            this.roomId = roomId;
+            this.title = title;
+            this.participants = participants;
+            this.lines = Arrays.asList(lines);
+        }
+    }
+
+    private static Line owner(int minutesAgo, String text) {
+        return new Line(true, minutesAgo, text);
+    }
+
+    private static Line renter(int minutesAgo, String text) {
+        return new Line(false, minutesAgo, text);
+    }
+
+    /** Nội dung mẫu; ID cuộc trò chuyện theo đúng quy tắc trong ChatLogic. */
+    private List<ChatThread> chatThreads(String tenantId, String ownerUid, String renterUid) {
+        List<String> pair = ChatLogic.privateParticipants(ownerUid, renterUid);
+        return Arrays.asList(
+                new ChatThread(ChatLogic.houseConversationId(tenantId), ChatLogic.TYPE_HOUSE, null,
+                        "Cả căn nhà", pair,
+                        owner(2880, "Chào cả nhà, sáng Chủ nhật này từ 8h đến 10h sẽ cắt nước để vệ sinh bồn."),
+                        renter(2865, "Dạ em biết rồi, em sẽ hứng sẵn nước ạ."),
+                        owner(1500, "Mọi người nhớ để xe gọn vào bên trái cổng giúp mình nhé."),
+                        renter(1490, "Vâng ạ.")),
+                new ChatThread(ChatLogic.roomConversationId(roomId(101)), ChatLogic.TYPE_ROOM, roomId(101),
+                        "Phòng 101", pair,
+                        renter(320, "Anh ơi, vòi nước nhà vệ sinh phòng em bị rò ạ."),
+                        owner(305, "Anh nhận được báo cáo rồi, chiều nay anh qua xem."),
+                        renter(300, "Dạ khoảng mấy giờ anh qua được ạ?"),
+                        owner(290, "Tầm 5 giờ chiều em nhé.")),
+                new ChatThread(ChatLogic.privateConversationId(ownerUid, renterUid), ChatLogic.TYPE_PRIVATE, null,
+                        "Chủ trọ - Phòng 101", pair,
+                        owner(60, "Anh vừa gửi hoá đơn tháng này nhé."),
+                        renter(52, "Dạ em nhận được rồi ạ."),
+                        renter(50, "Em chuyển khoản vào cuối tuần được không anh?"),
+                        owner(45, "Được em, chuyển xong chụp lại giúp anh nhé.")));
+    }
+
+    /** Chủ trọ tạo cuộc trò chuyện còn thiếu; cái đã có thì bổ sung người tham gia. */
+    private void createThreads(List<ChatThread> threads, String ownerUid) throws Exception {
+        for (ChatThread thread : threads) {
+            DocumentReference ref = tenant.collection("chat_conversations").document(thread.id);
+            DocumentSnapshot existing = await(ref.get());
+            if (!existing.exists()) {
+                set(ref, map(
+                        "type", thread.type, "roomId", thread.roomId, "participantIds", thread.participants,
+                        "displayName", thread.title, "createdBy", ownerUid,
+                        "createdAt", now, "updatedAt", now, "lastMessage", ""));
+                continue;
+            }
+            if (ChatLogic.TYPE_PRIVATE.equals(thread.type)) {
+                continue;
+            }
+            List<String> current = ChatRepository.participantsOf(existing);
+            if (!current.containsAll(thread.participants)) {
+                for (String uid : thread.participants) {
+                    if (!current.contains(uid)) {
+                        current.add(uid);
+                    }
+                }
+                merge(ref, map("participantIds", current, "updatedAt", now));
             }
         }
-        set(chat, map(
-                "type", "PRIVATE", "roomId", null, "participantIds", pair,
-                "displayName", "Chủ trọ - Phòng 101", "createdBy", ownerUid,
-                "createdAt", now, "updatedAt", now, "lastMessage", ""));
-        sendMessage(ownerUid, renterUid, ownerUid, ownerName, "Anh vừa gửi hoá đơn tháng này nhé.");
-        return true;
     }
 
-    private void sendMessage(String ownerUid, String renterUid, String senderUid, String senderName, String text)
+    private void publishChatProfile(String uid, String name) throws Exception {
+        set(tenant.collection("chatProfiles").document(uid),
+                map("uid", uid, "displayName", name, "updatedAt", now));
+    }
+
+    /**
+     * Rules chỉ cho gửi tin dưới tên chính mình nên mỗi tài khoản ghi phần của mình; thứ tự hội thoại
+     * do createdAt quyết định. Tin đã có (cùng người gửi, cùng nội dung) được bỏ qua khi chạy lại.
+     */
+    private void seedMessages(List<ChatThread> threads, String senderUid, String senderName, boolean asOwner)
             throws Exception {
-        DocumentReference chat = chat(ownerUid, renterUid);
-        Timestamp sentAt = Timestamp.now();
-        set(chat.collection("messages").document(), map(
-                "senderId", senderUid, "senderName", senderName, "text", text, "createdAt", sentAt));
-        merge(chat, map("lastMessage", text, "lastSenderId", senderUid, "lastMessageAt", sentAt, "updatedAt", sentAt));
-    }
+        for (ChatThread thread : threads) {
+            DocumentReference ref = tenant.collection("chat_conversations").document(thread.id);
+            Set<String> sent = new HashSet<>();
+            for (DocumentSnapshot doc : await(ref.collection("messages").get()).getDocuments()) {
+                if (senderUid.equals(doc.getString("senderId"))) {
+                    sent.add(doc.getString("text"));
+                }
+            }
 
-    /** Thứ tự và ID giống ChatHubActivity.ensurePrivateConversation. */
-    private static List<String> pair(String a, String b) {
-        return a.compareTo(b) <= 0 ? Arrays.asList(a, b) : Arrays.asList(b, a);
-    }
+            Timestamp newestAt = null;
+            String newestText = null;
+            for (Line line : thread.lines) {
+                if (line.fromOwner != asOwner || sent.contains(line.text)) {
+                    continue;
+                }
+                Timestamp sentAt = new Timestamp(new Date(now.toDate().getTime() - line.minutesAgo * 60_000L));
+                set(ref.collection("messages").document(), map(
+                        "senderId", senderUid, "senderName", senderName, "text", line.text, "createdAt", sentAt));
+                if (newestAt == null || sentAt.compareTo(newestAt) > 0) {
+                    newestAt = sentAt;
+                    newestText = line.text;
+                }
+            }
 
-    private DocumentReference chat(String a, String b) {
-        List<String> pair = pair(a, b);
-        return tenant.collection("chat_conversations").document("private_" + pair.get(0) + "_" + pair.get(1));
+            if (newestAt == null) {
+                continue;
+            }
+            Timestamp lastAt = await(ref.get()).getTimestamp("lastMessageAt");
+            if (lastAt == null || newestAt.compareTo(lastAt) > 0) {
+                merge(ref, map("lastMessage", newestText, "lastSenderId", senderUid,
+                        "lastMessageAt", newestAt, "updatedAt", newestAt));
+            }
+        }
     }
 
     // ------------------------------------------------------------ Tiện ích
