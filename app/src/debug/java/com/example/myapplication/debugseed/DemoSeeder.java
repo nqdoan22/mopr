@@ -39,15 +39,14 @@ import java.util.concurrent.TimeoutException;
  *
  * Mọi thao tác đi qua firestore.rules như người dùng thật, nên phải đổi tài khoản giữa chừng:
  *   1. Khách thuê : tạo tài khoản để có uid
- *   2. Chủ trọ    : tạo khu trọ, nhà, phòng, hợp đồng, hoá đơn... và mã mời
- *   3. Khách thuê : dùng mã mời để vào phòng 101
+ *   2. Chủ trọ    : tạo khu trọ, nhà, phòng, hợp đồng, hoá đơn, tin nhắn và mã mời
+ *   3. Khách thuê : từng người dùng mã mời vào phòng rồi gửi phần tin nhắn của mình
  *
  * Phải chạy ngoài main thread. Chạy lại sẽ ghi đè các document demo, không tạo trùng.
  */
 public final class DemoSeeder {
 
     public static final String OWNER_EMAIL = "chutro@example.com";
-    public static final String RENTER_EMAIL = "khachthue@example.com";
     public static final String PASSWORD = "Demo@123456";
 
     public interface Logger {
@@ -55,9 +54,6 @@ public final class DemoSeeder {
     }
 
     private static final String HOUSE_ID = "seed_house_1";
-    private static final String RENTER_NAME = "Trần Thị Khách";
-    private static final String RENTER_PHONE = "0900000002";
-    private static final String RENTER_ID_NUMBER = "000000000001";
     private static final int ELECTRIC = 3500;
     private static final int WATER = 15000;
     private static final int TRASH = 30000;
@@ -72,18 +68,49 @@ public final class DemoSeeder {
     private DocumentReference tenant;
     private int written;
 
+    private static final class Renter {
+        final String email;
+        final String name;
+        final String phone;
+        final String idNumber;
+        final int room;
+        /** Người đứng tên hợp đồng của phòng; người còn lại là ở ghép. */
+        final boolean representative;
+        String uid;
+
+        Renter(String email, String name, String phone, String idNumber, int room, boolean representative) {
+            this.email = email;
+            this.name = name;
+            this.phone = phone;
+            this.idNumber = idNumber;
+            this.room = room;
+            this.representative = representative;
+        }
+    }
+
+    private final List<Renter> renters = Arrays.asList(
+            new Renter("khachthue@example.com", "Trần Thị Khách", "0900000002", "000000000001", 101, true),
+            new Renter("khachthue2@example.com", "Phạm Minh Anh", "0900000004", "000000000003", 101, false),
+            new Renter("khachthue3@example.com", "Lê Văn Demo", "0900000003", "000000000002", 102, true),
+            new Renter("khachthue4@example.com", "Võ Hoàng Nam", "0900000005", "000000000004", 201, true));
+
     public DemoSeeder(Logger logger) {
         this.logger = logger;
     }
 
     public void run(String ownerEmail, String ownerPassword) throws Exception {
-        if (RENTER_EMAIL.equalsIgnoreCase(ownerEmail)) {
-            throw new IllegalStateException(RENTER_EMAIL + " là tài khoản khách thuê, hãy nhập email khác.");
+        for (Renter renter : renters) {
+            if (renter.email.equalsIgnoreCase(ownerEmail)) {
+                throw new IllegalStateException(renter.email + " là tài khoản khách thuê, hãy nhập email khác.");
+            }
         }
         try {
             logger.log("1/3 Tài khoản khách thuê...");
-            String renterUid = signIn(RENTER_EMAIL, PASSWORD);
-            DocumentSnapshot renterProfile = await(user(renterUid).get());
+            Map<Renter, DocumentSnapshot> renterProfiles = new HashMap<>();
+            for (Renter renter : renters) {
+                renter.uid = signIn(renter.email, PASSWORD);
+                renterProfiles.put(renter, await(user(renter.uid).get()));
+            }
 
             logger.log("2/3 Chủ trọ tạo dữ liệu...");
             String ownerUid = signIn(ownerEmail, ownerPassword);
@@ -91,7 +118,9 @@ public final class DemoSeeder {
             tenant = db.collection("tenants").document(tenantId);
             DocumentSnapshot ownerProfile = await(user(ownerUid).get());
             requireFree(ownerEmail, ownerProfile, tenantId);
-            requireFree(RENTER_EMAIL, renterProfile, tenantId);
+            for (Renter renter : renters) {
+                requireFree(renter.email, renterProfiles.get(renter), tenantId);
+            }
 
             String ownerName = textOr(ownerProfile.getString("fullName"), "Nguyễn Văn Chủ");
             createTenant(ownerUid);
@@ -100,38 +129,52 @@ public final class DemoSeeder {
                     "phoneNumber", textOr(ownerProfile.getString("phoneNumber"), "0900000001"),
                     "primaryRole", TenantRoles.OWNER, "activeTenantId", tenantId, "updatedAt", now));
             seedProperty();
-            seedContracts(renterUid);
-            seedExpensesAndTicket(renterUid);
+            seedContracts();
+            seedExpensesAndTicket(renters.get(0).uid);
+
             logger.log("  Trò chuyện mẫu...");
-            List<ChatThread> threads = chatThreads(tenantId, ownerUid, renterUid);
+            List<ChatThread> threads = chatThreads(tenantId, ownerUid);
             createThreads(threads, ownerUid);
             publishChatProfile(ownerUid, ownerName);
-            seedMessages(threads, ownerUid, ownerName, true);
-            String inviteCode = linkRenterOrInvite(ownerUid, renterUid);
+            seedMessages(threads, ownerUid, ownerName);
 
-            logger.log("3/3 Khách thuê vào phòng 101...");
-            signIn(RENTER_EMAIL, PASSWORD);
-            if (inviteCode != null) {
-                Map<String, Object> member = renterMember(renterUid);
-                member.put("inviteCode", inviteCode);
-                set(tenant.collection("members").document(renterUid), member);
-                merge(tenant.collection("invites").document(inviteCode), map(
-                        "status", "CLOSED", "remainingSlots", 0, "usageCount", 1, "updatedAt", now));
+            Map<Renter, String> inviteCodes = new HashMap<>();
+            for (Renter renter : renters) {
+                inviteCodes.put(renter, linkRenterOrInvite(ownerUid, renter));
             }
-            merge(user(renterUid), map(
-                    "uid", renterUid, "email", RENTER_EMAIL, "fullName", RENTER_NAME,
-                    "phoneNumber", RENTER_PHONE, "personalId", RENTER_ID_NUMBER,
-                    "primaryRole", TenantRoles.TENANT, "activeTenantId", tenantId,
-                    "activeContractMemberRole", "REPRESENTATIVE", "updatedAt", now));
-            publishChatProfile(renterUid, RENTER_NAME);
-            seedMessages(threads, renterUid, RENTER_NAME, false);
+
+            logger.log("3/3 Khách thuê vào phòng...");
+            for (Renter renter : renters) {
+                joinAsRenter(renter, inviteCodes.get(renter), tenantId);
+                publishChatProfile(renter.uid, renter.name);
+                seedMessages(threads, renter.uid, renter.name);
+            }
 
             logger.log("\nXONG: đã ghi " + written + " document.");
             logger.log("Chủ trọ: " + ownerEmail);
-            logger.log("Khách thuê: " + RENTER_EMAIL + " / " + PASSWORD);
+            for (Renter renter : renters) {
+                logger.log("Phòng " + renter.room + ": " + renter.email + " (" + renter.name + ")");
+            }
+            logger.log("Mật khẩu khách thuê: " + PASSWORD);
         } finally {
             auth.signOut();
         }
+    }
+
+    private void joinAsRenter(Renter renter, String inviteCode, String tenantId) throws Exception {
+        signIn(renter.email, PASSWORD);
+        if (inviteCode != null) {
+            Map<String, Object> member = renterMember(renter);
+            member.put("inviteCode", inviteCode);
+            set(tenant.collection("members").document(renter.uid), member);
+            merge(tenant.collection("invites").document(inviteCode), map(
+                    "status", "CLOSED", "remainingSlots", 0, "usageCount", 1, "updatedAt", now));
+        }
+        merge(user(renter.uid), map(
+                "uid", renter.uid, "email", renter.email, "fullName", renter.name,
+                "phoneNumber", renter.phone, "personalId", renter.idNumber,
+                "primaryRole", TenantRoles.TENANT, "activeTenantId", tenantId,
+                "activeContractMemberRole", memberRole(renter), "updatedAt", now));
     }
 
     // ------------------------------------------------------------ Tài khoản và khu trọ
@@ -181,26 +224,30 @@ public final class DemoSeeder {
                 "createdAt", now, "updatedAt", now));
     }
 
-    private Map<String, Object> renterMember(String renterUid) {
+    private static String memberRole(Renter renter) {
+        return renter.representative ? "REPRESENTATIVE" : "OCCUPANT";
+    }
+
+    private Map<String, Object> renterMember(Renter renter) {
         return map(
-                "uid", renterUid, "role", TenantRoles.TENANT, "status", "ACTIVE",
-                "roomId", roomId(101), "contractId", contractId(101),
-                "assignedRoomIds", Arrays.asList(roomId(101)), "assignedHouseIds", new ArrayList<String>(),
-                "contractMemberRole", "REPRESENTATIVE", "primaryContact", true, "contractRepresentative", true,
-                "createdAt", now, "updatedAt", now);
+                "uid", renter.uid, "role", TenantRoles.TENANT, "status", "ACTIVE",
+                "roomId", roomId(renter.room), "contractId", contractId(renter.room),
+                "assignedRoomIds", Arrays.asList(roomId(renter.room)), "assignedHouseIds", new ArrayList<String>(),
+                "contractMemberRole", memberRole(renter), "primaryContact", renter.representative,
+                "contractRepresentative", renter.representative, "createdAt", now, "updatedAt", now);
     }
 
     /** Khách đã là thành viên thì khôi phục lại, chưa thì tạo mã mời và trả về mã. */
-    private String linkRenterOrInvite(String ownerUid, String renterUid) throws Exception {
-        DocumentReference member = tenant.collection("members").document(renterUid);
+    private String linkRenterOrInvite(String ownerUid, Renter renter) throws Exception {
+        DocumentReference member = tenant.collection("members").document(renter.uid);
         if (await(member.get()).exists()) {
-            merge(member, renterMember(renterUid));
+            merge(member, renterMember(renter));
             return null;
         }
         DocumentReference invite = tenant.collection("invites").document(); // mã ngẫu nhiên
         set(invite, map(
                 "code", invite.getId(), "type", "ANONYMOUS", "role", TenantRoles.TENANT, "status", "PENDING",
-                "roomId", roomId(101), "contractId", contractId(101),
+                "roomId", roomId(renter.room), "contractId", contractId(renter.room),
                 "totalSlots", 1, "remainingSlots", 1, "usageCount", 0,
                 "createdAt", now, "updatedAt", now, "createdBy", ownerUid));
         return invite.getId();
@@ -223,7 +270,7 @@ public final class DemoSeeder {
         room(101, 1, "Studio", 25, 3000000, RoomStatus.RENTED);
         room(102, 1, "Studio", 22, 2500000, RoomStatus.RENTED);
         room(103, 1, "1 phòng ngủ", 30, 3500000, RoomStatus.VACANT);
-        room(201, 2, "Duplex", 35, 4500000, RoomStatus.VACANT);
+        room(201, 2, "Duplex", 35, 4500000, RoomStatus.RENTED);
     }
 
     private void room(int number, int floor, String type, int area, int rent, String status) throws Exception {
@@ -234,23 +281,35 @@ public final class DemoSeeder {
                 "description", "Phòng demo", "createdAt", now, "updatedAt", now));
     }
 
-    private void seedContracts(String renterUid) throws Exception {
-        contract(101, renterUid, RENTER_NAME, RENTER_PHONE, RENTER_ID_NUMBER, 3000000, 2, 1,
+    private void seedContracts() throws Exception {
+        contract(101, 3000000, 2, 1,
                 new int[] { 100, 180, 265, 350 }, new int[] { 20, 26, 33, 40 }, InvoiceStatus.REPORTED);
-        contract(102, null, "Lê Văn Demo", "0900000003", "000000000002", 2500000, 1, 0,
+        contract(102, 2500000, 1, 0,
                 new int[] { 50, 110, 165, 220 }, new int[] { 10, 14, 18, 22 }, InvoiceStatus.UNREPORTED);
+        contract(201, 4500000, 1, 1,
+                new int[] { 200, 290, 370, 455 }, new int[] { 30, 37, 45, 52 }, InvoiceStatus.REPORTED);
+        // Bản seeder cũ tạo cư dân phòng 102 chưa có tài khoản; xoá để không bị trùng người.
+        write(tenant.collection("contractMembers").document("seed_member_102"),
+                tenant.collection("contractMembers").document("seed_member_102").delete());
     }
 
-    private void contract(int number, String uid, String name, String phone, String idNumber, int rent,
-            int memberCount, int vehicles, int[] electric, int[] water, String currentStatus) throws Exception {
+    private void contract(int number, int rent, int memberCount, int vehicles, int[] electric, int[] water,
+            String currentStatus) throws Exception {
+        Renter representative = null;
+        for (Renter renter : renters) {
+            if (renter.room == number && renter.representative) {
+                representative = renter;
+            }
+        }
         Calendar start = firstDayOfMonth(-2);
         Calendar end = firstDayOfMonth(-2 + 12);
         long startMs = start.getTimeInMillis();
         long nowMs = System.currentTimeMillis();
 
-        Map<String, Object> contract = map(
-                "contractNumber", "DEMO-" + number, "fullName", name, "phoneNumber", phone,
-                "personalId", idNumber, "address", "", "roomId", roomId(number),
+        put("contracts", contractId(number), map(
+                "contractNumber", "DEMO-" + number, "fullName", representative.name,
+                "phoneNumber", representative.phone, "personalId", representative.idNumber,
+                "address", "", "roomId", roomId(number),
                 "roomNumber", String.valueOf(number), "memberCount", memberCount,
                 "rentalStartDate", dateText(start, 1), "contractDurationMonths", 12,
                 "contractEndDate", dateText(end, 1), "contractEndTimestamp", end.getTimeInMillis(),
@@ -263,20 +322,21 @@ public final class DemoSeeder {
                 "hasInternetService", true, "hasLaundryService", false,
                 "contractStatus", "ACTIVE", "createdAt", startMs, "updatedAt", nowMs, "endedAt", null,
                 "primaryContact", true, "contractRepresentative", true,
-                "temporaryResident", true, "fullyDocumented", true, "note", "Hợp đồng demo");
-        Map<String, Object> member = map(
-                "contractId", contractId(number), "roomId", roomId(number), "roomNumber", String.valueOf(number),
-                "fullName", name, "phoneNumber", phone, "personalId", idNumber,
-                "primaryContact", true, "contractRepresentative", true, "temporaryResident", true,
-                "temporaryAbsent", false, "fullyDocumented", true, "accountLinked", uid != null,
-                "active", true, "createdAt", startMs, "updatedAt", nowMs);
-        if (uid != null) {
-            contract.put("representativeUid", uid);
-            contract.put("representativePhone", phone);
-            member.put("uid", uid);
+                "temporaryResident", true, "fullyDocumented", true, "note", "Hợp đồng demo",
+                "representativeUid", representative.uid, "representativePhone", representative.phone));
+
+        for (Renter renter : renters) {
+            if (renter.room != number) {
+                continue;
+            }
+            put("contractMembers", renter.uid, map(
+                    "uid", renter.uid, "contractId", contractId(number), "roomId", roomId(number),
+                    "roomNumber", String.valueOf(number), "fullName", renter.name,
+                    "phoneNumber", renter.phone, "personalId", renter.idNumber,
+                    "primaryContact", renter.representative, "contractRepresentative", renter.representative,
+                    "temporaryResident", true, "temporaryAbsent", false, "fullyDocumented", true,
+                    "accountLinked", true, "active", true, "createdAt", startMs, "updatedAt", nowMs));
         }
-        put("contracts", contractId(number), contract);
-        put("contractMembers", uid != null ? uid : "seed_member_" + number, member);
 
         // Hai tháng trước đã trả; tháng này theo currentStatus.
         for (int i = 0; i < 3; i++) {
@@ -355,13 +415,15 @@ public final class DemoSeeder {
 
     // ------------------------------------------------------------ Chat
 
+    /** Người gửi: 0 là chủ trọ, 1..n là khách thuê theo thứ tự trong danh sách renters. */
     private static final class Line {
-        final boolean fromOwner;
+        final int sender;
         final int minutesAgo;
         final String text;
+        String senderUid;
 
-        Line(boolean fromOwner, int minutesAgo, String text) {
-            this.fromOwner = fromOwner;
+        Line(int sender, int minutesAgo, String text) {
+            this.sender = sender;
             this.minutesAgo = minutesAgo;
             this.text = text;
         }
@@ -385,36 +447,122 @@ public final class DemoSeeder {
         }
     }
 
-    private static Line owner(int minutesAgo, String text) {
-        return new Line(true, minutesAgo, text);
-    }
+    private static final int OWNER = 0;
+    private static final int KHACH = 1;
+    private static final int ANH = 2;
+    private static final int DEMO = 3;
+    private static final int NAM = 4;
 
-    private static Line renter(int minutesAgo, String text) {
-        return new Line(false, minutesAgo, text);
+    private static Line line(int sender, int minutesAgo, String text) {
+        return new Line(sender, minutesAgo, text);
     }
 
     /** Nội dung mẫu; ID cuộc trò chuyện theo đúng quy tắc trong ChatLogic. */
-    private List<ChatThread> chatThreads(String tenantId, String ownerUid, String renterUid) {
-        List<String> pair = ChatLogic.privateParticipants(ownerUid, renterUid);
-        return Arrays.asList(
-                new ChatThread(ChatLogic.houseConversationId(tenantId), ChatLogic.TYPE_HOUSE, null,
-                        "Cả căn nhà", pair,
-                        owner(2880, "Chào cả nhà, sáng Chủ nhật này từ 8h đến 10h sẽ cắt nước để vệ sinh bồn."),
-                        renter(2865, "Dạ em biết rồi, em sẽ hứng sẵn nước ạ."),
-                        owner(1500, "Mọi người nhớ để xe gọn vào bên trái cổng giúp mình nhé."),
-                        renter(1490, "Vâng ạ.")),
-                new ChatThread(ChatLogic.roomConversationId(roomId(101)), ChatLogic.TYPE_ROOM, roomId(101),
-                        "Phòng 101", pair,
-                        renter(320, "Anh ơi, vòi nước nhà vệ sinh phòng em bị rò ạ."),
-                        owner(305, "Anh nhận được báo cáo rồi, chiều nay anh qua xem."),
-                        renter(300, "Dạ khoảng mấy giờ anh qua được ạ?"),
-                        owner(290, "Tầm 5 giờ chiều em nhé.")),
-                new ChatThread(ChatLogic.privateConversationId(ownerUid, renterUid), ChatLogic.TYPE_PRIVATE, null,
-                        "Chủ trọ - Phòng 101", pair,
-                        owner(60, "Anh vừa gửi hoá đơn tháng này nhé."),
-                        renter(52, "Dạ em nhận được rồi ạ."),
-                        renter(50, "Em chuyển khoản vào cuối tuần được không anh?"),
-                        owner(45, "Được em, chuyển xong chụp lại giúp anh nhé.")));
+    private List<ChatThread> chatThreads(String tenantId, String ownerUid) {
+        List<ChatThread> threads = new ArrayList<>();
+        threads.add(new ChatThread(ChatLogic.houseConversationId(tenantId), ChatLogic.TYPE_HOUSE, null,
+                "Cả căn nhà", participants(ownerUid, 0),
+                line(OWNER, 4320, "Chào mừng mọi người đến với Nhà trọ Demo. Đây là nhóm chung của cả nhà."),
+                line(KHACH, 4310, "Dạ em chào anh và mọi người ạ."),
+                line(DEMO, 4300, "Chào cả nhà, mình ở phòng 102."),
+                line(NAM, 4290, "Em là Nam phòng 201, mới chuyển tới ạ."),
+                line(OWNER, 2880, "Chào cả nhà, sáng Chủ nhật này từ 8h đến 10h sẽ cắt nước để vệ sinh bồn."),
+                line(KHACH, 2865, "Dạ em biết rồi, em sẽ hứng sẵn nước ạ."),
+                line(DEMO, 2850, "Cắt cả nước nóng luôn hả anh?"),
+                line(OWNER, 2840, "Đúng rồi em, toàn bộ nước trong nhà."),
+                line(OWNER, 1500, "Mọi người nhớ để xe gọn vào bên trái cổng giúp mình nhé."),
+                line(KHACH, 1490, "Vâng ạ."),
+                line(NAM, 1485, "Dạ em sẽ để ý ạ."),
+                line(ANH, 700, "Anh ơi wifi tầng 1 tối qua chập chờn quá."),
+                line(DEMO, 690, "Phòng mình cũng bị, khoảng 9h tối."),
+                line(OWNER, 660, "Anh đã báo nhà mạng, chiều nay họ qua kiểm tra."),
+                line(ANH, 650, "Dạ em cảm ơn anh."),
+                line(OWNER, 180, "Wifi đã sửa xong, mọi người thử lại nhé."),
+                line(NAM, 170, "Ổn rồi anh ơi.")));
+
+        threads.add(roomThread(ownerUid, 101,
+                line(ANH, 1600, "Tối nay ai nấu cơm vậy?"),
+                line(KHACH, 1590, "Để mình nấu, bạn mua giúp mình ít rau nhé."),
+                line(ANH, 1585, "Ok, mình ghé chợ lúc 5 giờ."),
+                line(OWNER, 900, "Hai em nhớ tắt máy lạnh khi ra ngoài nhé."),
+                line(ANH, 890, "Dạ vâng anh."),
+                line(KHACH, 320, "Anh ơi, vòi nước nhà vệ sinh phòng em bị rò ạ."),
+                line(OWNER, 305, "Anh nhận được báo cáo rồi, chiều nay anh qua xem."),
+                line(KHACH, 300, "Dạ khoảng mấy giờ anh qua được ạ?"),
+                line(OWNER, 290, "Tầm 5 giờ chiều em nhé."),
+                line(ANH, 280, "Lúc đó em ở phòng, anh cứ gõ cửa ạ."),
+                line(OWNER, 120, "Anh thay ron mới rồi, hai em theo dõi giúp anh."),
+                line(KHACH, 110, "Dạ hết rò rồi ạ, em cảm ơn anh.")));
+
+        threads.add(roomThread(ownerUid, 102,
+                line(OWNER, 2000, "Em ơi, tuần này anh qua ghi số điện nước nhé."),
+                line(DEMO, 1980, "Dạ anh qua sau 6 giờ tối giúp em."),
+                line(OWNER, 1970, "Ok em."),
+                line(DEMO, 400, "Anh ơi bóng đèn ban công bị cháy rồi."),
+                line(OWNER, 380, "Để anh mang bóng mới qua thay."),
+                line(DEMO, 370, "Dạ em cảm ơn anh.")));
+
+        threads.add(roomThread(ownerUid, 201,
+                line(NAM, 1400, "Anh ơi phòng em có được nuôi mèo không ạ?"),
+                line(OWNER, 1380, "Được em, miễn là giữ vệ sinh và không ồn."),
+                line(NAM, 1375, "Dạ em hiểu rồi."),
+                line(OWNER, 500, "Em nhận chìa khoá cổng dự phòng chưa?"),
+                line(NAM, 490, "Dạ chưa anh."),
+                line(OWNER, 480, "Tối anh đưa cho.")));
+
+        threads.add(privateThread(ownerUid, KHACH,
+                line(OWNER, 60, "Anh vừa gửi hoá đơn tháng này nhé."),
+                line(KHACH, 52, "Dạ em nhận được rồi ạ."),
+                line(KHACH, 50, "Em chuyển khoản vào cuối tuần được không anh?"),
+                line(OWNER, 45, "Được em, chuyển xong chụp lại giúp anh nhé."),
+                line(KHACH, 40, "Dạ vâng ạ.")));
+        threads.add(privateThread(ownerUid, ANH,
+                line(ANH, 240, "Anh ơi em muốn đăng ký thêm một xe máy."),
+                line(OWNER, 230, "Được em, phí gửi xe 100.000đ mỗi tháng."),
+                line(ANH, 225, "Dạ anh tính vào hoá đơn tháng sau giúp em."),
+                line(OWNER, 220, "Ok, em gửi anh biển số nhé."),
+                line(ANH, 210, "Biển số 59X1-000.00 ạ.")));
+        threads.add(privateThread(ownerUid, DEMO,
+                line(OWNER, 1000, "Hợp đồng của em còn hơn 9 tháng, có gì thay đổi cứ báo anh."),
+                line(DEMO, 990, "Dạ, em tính ở lâu dài anh ạ."),
+                line(OWNER, 980, "Vậy thì tốt quá."),
+                line(DEMO, 30, "Anh ơi tiền nước tháng này tính sao ạ?"),
+                line(DEMO, 28, "Em thấy hoá đơn chưa có số.")));
+        threads.add(privateThread(ownerUid, NAM,
+                line(NAM, 150, "Anh ơi em gửi lại ảnh căn cước sau nhé."),
+                line(OWNER, 140, "Ừ em, trong tuần này giúp anh để làm tạm trú."),
+                line(NAM, 135, "Dạ thứ Sáu em gửi ạ."),
+                line(OWNER, 20, "Em nhớ gửi nhé, anh sắp đi nộp hồ sơ.")));
+
+        for (ChatThread thread : threads) {
+            for (Line line : thread.lines) {
+                line.senderUid = line.sender == OWNER ? ownerUid : renters.get(line.sender - 1).uid;
+            }
+        }
+        return threads;
+    }
+
+    /** Chủ trọ cùng khách của một phòng; room = 0 nghĩa là tất cả khách. */
+    private List<String> participants(String ownerUid, int room) {
+        List<String> result = new ArrayList<>();
+        result.add(ownerUid);
+        for (Renter renter : renters) {
+            if (room == 0 || renter.room == room) {
+                result.add(renter.uid);
+            }
+        }
+        return result;
+    }
+
+    private ChatThread roomThread(String ownerUid, int room, Line... lines) {
+        return new ChatThread(ChatLogic.roomConversationId(roomId(room)), ChatLogic.TYPE_ROOM, roomId(room),
+                "Phòng " + room, participants(ownerUid, room), lines);
+    }
+
+    private ChatThread privateThread(String ownerUid, int who, Line... lines) {
+        Renter renter = renters.get(who - 1);
+        return new ChatThread(ChatLogic.privateConversationId(ownerUid, renter.uid), ChatLogic.TYPE_PRIVATE, null,
+                "Chủ trọ - Phòng " + renter.room, ChatLogic.privateParticipants(ownerUid, renter.uid), lines);
     }
 
     /** Chủ trọ tạo cuộc trò chuyện còn thiếu; cái đã có thì bổ sung người tham gia. */
@@ -453,9 +601,11 @@ public final class DemoSeeder {
      * Rules chỉ cho gửi tin dưới tên chính mình nên mỗi tài khoản ghi phần của mình; thứ tự hội thoại
      * do createdAt quyết định. Tin đã có (cùng người gửi, cùng nội dung) được bỏ qua khi chạy lại.
      */
-    private void seedMessages(List<ChatThread> threads, String senderUid, String senderName, boolean asOwner)
-            throws Exception {
+    private void seedMessages(List<ChatThread> threads, String senderUid, String senderName) throws Exception {
         for (ChatThread thread : threads) {
+            if (!thread.participants.contains(senderUid)) {
+                continue;
+            }
             DocumentReference ref = tenant.collection("chat_conversations").document(thread.id);
             Set<String> sent = new HashSet<>();
             for (DocumentSnapshot doc : await(ref.collection("messages").get()).getDocuments()) {
@@ -467,7 +617,7 @@ public final class DemoSeeder {
             Timestamp newestAt = null;
             String newestText = null;
             for (Line line : thread.lines) {
-                if (line.fromOwner != asOwner || sent.contains(line.text)) {
+                if (!senderUid.equals(line.senderUid) || sent.contains(line.text)) {
                     continue;
                 }
                 Timestamp sentAt = new Timestamp(new Date(now.toDate().getTime() - line.minutesAgo * 60_000L));
