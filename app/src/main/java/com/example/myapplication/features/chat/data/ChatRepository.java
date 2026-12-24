@@ -256,6 +256,11 @@ public class ChatRepository {
         Tasks.whenAllComplete(tasks).addOnCompleteListener(done -> onDone.run());
     }
 
+    /** Nạp lại thành viên trước khi ghi đè participantIds, tránh dùng danh sách đã cũ. */
+    public void refreshMembers(@NonNull Session session, @NonNull Runnable onDone) {
+        loadMembers(session.tenantId, session.directory).addOnCompleteListener(task -> onDone.run());
+    }
+
     private Task<QuerySnapshot> loadMembers(String tenantId, ChatDirectory directory) {
         return tenant(tenantId).collection("members")
                 .whereEqualTo("status", "ACTIVE")

@@ -16,6 +16,7 @@ import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseAuthUserCollisionException;
 import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.DocumentSnapshot;
+import com.google.firebase.firestore.FieldValue;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.FirebaseFirestoreException;
 import com.google.firebase.firestore.SetOptions;
@@ -607,8 +608,15 @@ public final class DemoSeeder {
                 continue;
             }
             DocumentReference ref = tenant.collection("chat_conversations").document(thread.id);
+            // App chủ trọ đang mở có thể vừa đồng bộ lại nhóm và bỏ sót khách: tự tham gia lại.
+            if (!ChatLogic.TYPE_PRIVATE.equals(thread.type)
+                    && !ChatRepository.participantsOf(read(ref.get(), ref.getPath())).contains(senderUid)) {
+                merge(ref, map("participantIds", FieldValue.arrayUnion(senderUid), "updatedAt", now));
+            }
+
             Set<String> sent = new HashSet<>();
-            for (DocumentSnapshot doc : await(ref.collection("messages").get()).getDocuments()) {
+            String messagesPath = ref.getPath() + "/messages";
+            for (DocumentSnapshot doc : read(ref.collection("messages").get(), messagesPath).getDocuments()) {
                 if (senderUid.equals(doc.getString("senderId"))) {
                     sent.add(doc.getString("text"));
                 }
@@ -632,7 +640,7 @@ public final class DemoSeeder {
             if (newestAt == null) {
                 continue;
             }
-            Timestamp lastAt = await(ref.get()).getTimestamp("lastMessageAt");
+            Timestamp lastAt = read(ref.get(), ref.getPath()).getTimestamp("lastMessageAt");
             if (lastAt == null || newestAt.compareTo(lastAt) > 0) {
                 merge(ref, map("lastMessage", newestText, "lastSenderId", senderUid,
                         "lastMessageAt", newestAt, "updatedAt", newestAt));
@@ -703,6 +711,15 @@ public final class DemoSeeder {
             written++;
         } catch (FirebaseFirestoreException e) {
             throw new IllegalStateException("Không ghi được " + ref.getPath() + " (" + e.getCode() + ")", e);
+        }
+    }
+
+    /** Như await, nhưng lỗi đọc cũng chỉ rõ đường dẫn. */
+    private static <T> T read(Task<T> task, String path) throws Exception {
+        try {
+            return await(task);
+        } catch (FirebaseFirestoreException e) {
+            throw new IllegalStateException("Không đọc được " + path + " (" + e.getCode() + ")", e);
         }
     }
 

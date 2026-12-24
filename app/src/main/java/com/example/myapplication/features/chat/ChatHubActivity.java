@@ -363,9 +363,7 @@ public class ChatHubActivity extends AppCompatActivity {
         }
         for (ChatConversation conversation : latestConversations) {
             if (ChatLogic.TYPE_ROOM.equals(conversation.type) && conversation.roomId != null
-                    && syncedRoomIds.add(conversation.roomId)
-                    && !ChatLogic.sameParticipants(conversation.participantIds,
-                            ChatLogic.roomParticipants(session.directory.members, ownerUid(), conversation.roomId))) {
+                    && syncedRoomIds.add(conversation.roomId)) {
                 ensureRoom(conversation.roomId, id -> {
                 });
             }
@@ -427,25 +425,25 @@ public class ChatHubActivity extends AppCompatActivity {
     }
 
     private void ensureHouse(ChatRepository.Callback<String> onReady) {
-        repository.ensureConversation(session,
+        repository.refreshMembers(session, () -> repository.ensureConversation(session,
                 ChatLogic.houseConversationId(session.tenantId),
                 ChatLogic.TYPE_HOUSE,
                 null,
                 ChatLogic.houseParticipants(session.directory.members, ownerUid()),
                 getString(R.string.chat_house),
                 onReady,
-                e -> showError(R.string.chat_load_failed));
+                e -> showError(R.string.chat_load_failed)));
     }
 
     private void ensureRoom(String roomId, ChatRepository.Callback<String> onReady) {
-        repository.ensureConversation(session,
+        repository.refreshMembers(session, () -> repository.ensureConversation(session,
                 ChatLogic.roomConversationId(roomId),
                 ChatLogic.TYPE_ROOM,
                 roomId,
                 ChatLogic.roomParticipants(session.directory.members, ownerUid(), roomId),
                 getString(R.string.chat_room_with_id, session.directory.roomNumber(roomId)),
                 onReady,
-                e -> showError(R.string.chat_load_failed));
+                e -> showError(R.string.chat_load_failed)));
     }
 
     private void ensurePrivate(String otherUid, ChatRepository.Callback<String> onReady) {
