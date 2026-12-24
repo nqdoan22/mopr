@@ -257,58 +257,102 @@ service cloud.firestore {
         allow delete: if isStaffOrOwner(tenantId);
       }
 
+      // Tên hiển thị trong chat: thành viên đọc được của nhau, mỗi người chỉ ghi của mình.
+      match /chatProfiles/{profileId} {
+        allow read: if isTenantMember(tenantId);
+        allow create, update: if isTenantMember(tenantId)
+          && request.auth.uid == profileId
+          && request.resource.data.keys().hasOnly(['uid', 'displayName', 'updatedAt'])
+          && request.resource.data.uid == profileId
+          && request.resource.data.displayName is string
+          && request.resource.data.displayName.size() > 0
+          && request.resource.data.displayName.size() <= 100;
+      }
+
       match /chat_conversations/{docId} {
-        allow read: if isTenantMember(tenantId)
+        // Phòng chat theo phòng trọ chỉ dành cho chủ/nhân viên và người đang ở phòng đó.
+        function canAccessChat(data) {
+          return data.type != 'ROOM'
+            || isStaffOrOwner(tenantId)
+            || data.roomId == memberRoomId(tenantId);
+        }
+
+        function validConversationId(data) {
+          return (data.type == 'HOUSE' && data.roomId == null && docId == 'house_' + tenantId)
+            || (data.type == 'ROOM' && data.roomId is string && data.roomId.size() > 0
+              && docId == 'room_' + data.roomId)
+            || (data.type == 'PRIVATE' && data.roomId == null && data.participantIds.size() == 2
+              && docId == 'private_' + data.participantIds[0] + '_' + data.participantIds[1]);
+        }
+
+        // resource == null: cho phép kiểm tra cuộc trò chuyện đã tồn tại hay chưa trước khi tạo.
+        allow get: if isTenantMember(tenantId)
+          && (resource == null
+            || (canAccessChat(resource.data)
+              && (resource.data.type in ['HOUSE', 'ROOM'] || request.auth.uid in resource.data.participantIds)));
+
+        allow list: if isTenantMember(tenantId)
           && request.auth.uid in resource.data.participantIds;
 
         allow create: if isTenantMember(tenantId)
+          && request.resource.data.participantIds is list
+          && request.resource.data.participantIds.size() >= 1
           && request.auth.uid in request.resource.data.participantIds
           && request.resource.data.createdBy == request.auth.uid
-          && request.resource.data.type in ['HOUSE', 'ROOM', 'PRIVATE']
-          && request.resource.data.participantIds is list
-          && request.resource.data.participantIds.size() >= 2
-          && (
-            (
-              request.resource.data.type == 'PRIVATE'
-              && request.resource.data.roomId == null
-              && request.resource.data.participantIds.size() == 2
-            )
-            || (
-              request.resource.data.type == 'ROOM'
-              && request.resource.data.roomId is string
-              && request.resource.data.roomId.size() > 0
-            )
-            || (
-              request.resource.data.type == 'HOUSE'
-              && request.resource.data.roomId == null
-            )
-          );
+          && validConversationId(request.resource.data)
+          && canAccessChat(request.resource.data);
 
         allow update: if isTenantMember(tenantId)
-          && request.auth.uid in resource.data.participantIds
-          && request.auth.uid in request.resource.data.participantIds
           && request.resource.data.type == resource.data.type
           && request.resource.data.roomId == resource.data.roomId
-          && request.resource.data.participantIds == resource.data.participantIds
           && request.resource.data.createdBy == resource.data.createdBy
           && request.resource.data.createdAt == resource.data.createdAt
-          && request.resource.data.diff(resource.data).changedKeys().hasOnly([
-            'displayName',
-            'updatedAt',
-            'lastMessage',
-            'lastSenderId',
-            'lastMessageAt'
-          ]);
+          && canAccessChat(resource.data)
+          && request.auth.uid in request.resource.data.participantIds
+          && (
+            // Người trong cuộc cập nhật tin nhắn cuối.
+            (
+              request.auth.uid in resource.data.participantIds
+              && request.resource.data.participantIds == resource.data.participantIds
+              && request.resource.data.diff(resource.data).changedKeys().hasOnly([
+                'displayName',
+                'updatedAt',
+                'lastMessage',
+                'lastSenderId',
+                'lastMessageAt'
+              ])
+            )
+            // Tự tham gia nhóm nhà / nhóm phòng (chỉ thêm chính mình).
+            || (
+              resource.data.type in ['HOUSE', 'ROOM']
+              && !(request.auth.uid in resource.data.participantIds)
+              && request.resource.data.participantIds.hasAll(resource.data.participantIds)
+              && request.resource.data.participantIds.size() == resource.data.participantIds.size() + 1
+              && request.resource.data.diff(resource.data).changedKeys().hasOnly(['participantIds', 'updatedAt'])
+            )
+            // Chủ/nhân viên đồng bộ danh sách khi có người vào hoặc rời đi.
+            || (
+              isStaffOrOwner(tenantId)
+              && resource.data.type in ['HOUSE', 'ROOM']
+              && request.resource.data.diff(resource.data).changedKeys().hasOnly(['participantIds', 'updatedAt'])
+            )
+          );
 
         allow delete: if false;
 
         match /messages/{messageId} {
+          function conversation() {
+            return get(/databases/$(database)/documents/tenants/$(tenantId)/chat_conversations/$(docId)).data;
+          }
+
           allow read: if isTenantMember(tenantId)
-            && request.auth.uid in get(/databases/$(database)/documents/tenants/$(tenantId)/chat_conversations/$(docId)).data.participantIds;
+            && request.auth.uid in conversation().participantIds
+            && canAccessChat(conversation());
 
           allow create: if isTenantMember(tenantId)
             && request.auth.uid == request.resource.data.senderId
-            && request.auth.uid in get(/databases/$(database)/documents/tenants/$(tenantId)/chat_conversations/$(docId)).data.participantIds
+            && request.auth.uid in conversation().participantIds
+            && canAccessChat(conversation())
             && request.resource.data.text is string
             && request.resource.data.text.size() > 0
             && request.resource.data.text.size() <= 1000;

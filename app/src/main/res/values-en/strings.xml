@@ -882,5 +882,13 @@
     <!-- Language Switcher -->
     <string name="english_language">English</string>
     <string name="vietnamese_language">Vietnamese</string>
+    <string name="chat_no_messages">No messages yet</string>
+    <string name="chat_no_conversations">No conversations yet</string>
+    <string name="chat_sending">Sending…</string>
+    <string name="chat_load_failed">Could not load chat. Please try again.</string>
+    <string name="chat_you_prefix">You: %1$s</string>
+    <string name="chat_name_landlord">Landlord</string>
+    <string name="chat_name_room_guest">Room %1$s tenant</string>
+    <string name="chat_name_member">Member</string>
 </resources>
 

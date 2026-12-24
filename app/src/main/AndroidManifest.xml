@@ -40,8 +40,12 @@
         <activity android:name=".features.home.TenantMenuActivity" />
         <activity android:name=".features.home.TenantRoomDetailActivity" />
         <activity android:name=".features.home.ConfirmMeterActivity" />
-        <activity android:name=".features.chat.ChatHubActivity" />
-        <activity android:name=".features.chat.ChatRoomActivity" />
+        <activity
+            android:name=".features.chat.ChatHubActivity"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".features.chat.ChatRoomActivity"
+            android:windowSoftInputMode="adjustResize" />
         <activity android:name=".features.notification.NotificationCenterActivity" />
 
         <!-- Property -->

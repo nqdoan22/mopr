@@ -204,25 +204,36 @@ Canonical fields (current code path):
 - `lastSenderId`: String
 - `lastMessageAt`: Timestamp
 
+Document ids:
+
+- `house_{tenantId}`, `room_{roomId}`, `private_{uidA}_{uidB}` (uids sorted)
+
 Write/update constraints (aligned with current `firestore.rules`):
 
-- Create requires:
-   - `createdBy == request.auth.uid`
-   - `participantIds` includes creator and has at least 2 members
-   - `type` in `HOUSE` / `ROOM` / `PRIVATE`
-   - `PRIVATE`: `roomId == null` and exactly 2 participants
-   - `ROOM`: `roomId` is non-empty string
+- Create requires `createdBy == request.auth.uid`, the creator in `participantIds`, an id matching the type, and:
+   - `PRIVATE`: `roomId == null`, exactly 2 participants
+   - `ROOM`: non-empty `roomId`; TENANT only for their own room
    - `HOUSE`: `roomId == null`
-- Update allows only these mutable fields:
-   - `displayName`, `updatedAt`, `lastMessage`, `lastSenderId`, `lastMessageAt`
-- Immutable after create:
-   - `type`, `roomId`, `participantIds`, `createdBy`, `createdAt`
+- `type`, `roomId`, `createdBy`, `createdAt` are immutable.
+- Updates are one of:
+   - a participant updates `displayName`, `updatedAt`, `lastMessage`, `lastSenderId`, `lastMessageAt`
+   - a member adds only themselves to a `HOUSE`/`ROOM` thread (`participantIds`, `updatedAt`)
+   - OWNER/STAFF syncs `participantIds` of a `HOUSE`/`ROOM` thread
+- `ROOM` threads and their messages are limited to OWNER/STAFF and tenants whose membership `roomId` matches.
+
+### 3.6.1 `chatProfiles/{uid}`
+
+Display names visible to other members of the tenant (`users/{uid}` is private).
+
+- `uid`, `displayName` (1-100 chars), `updatedAt`
+- Readable by members; each member writes only their own. Published when the chat screen opens.
 
 Message subcollection:
 
 - Path: `chat_conversations/{conversationId}/messages/{messageId}`
 - Fields: `senderId`, `senderName`, `text`, `createdAt`
 - Validation constraints:
+   - `ROOM` threads: sender/reader must be OWNER/STAFF or live in that room
    - `senderId == request.auth.uid`
    - sender must be a participant of parent conversation
    - `text` is non-empty string with max length 1000

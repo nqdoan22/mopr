@@ -37,6 +37,10 @@ public class ChatMessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
         notifyDataSetChanged();
     }
 
+    String lastId() {
+        return items.isEmpty() ? null : items.get(items.size() - 1).id;
+    }
+
     @Override
     public int getItemViewType(int position) {
         ChatMessage item = items.get(position);
@@ -66,7 +70,9 @@ public class ChatMessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
         if (holder instanceof MeViewHolder) {
             MeViewHolder vh = (MeViewHolder) holder;
             vh.body.setText(item.text != null ? item.text : "");
-            vh.meta.setText(time);
+            vh.meta.setText(item.pending
+                    ? vh.meta.getContext().getString(R.string.chat_sending)
+                    : time);
             return;
         }
 

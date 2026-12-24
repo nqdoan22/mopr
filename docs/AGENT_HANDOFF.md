@@ -53,6 +53,12 @@ Use these facts as non-negotiable runtime behavior unless the task explicitly ch
 		- Chat Hub displays unread badge per conversation and sorts by `lastMessageAt` fallback `updatedAt`.
 		- Chat send flow enforces membership check and max message length (1000 chars).
 
+## Chat Module (2026-12)
+- `features/chat/data/`: `ChatRepository` (all chat Firestore access), `ChatDirectory` (names), `ChatLogic` (pure rules, unit tested).
+- `ChatMessagePanel` is shared by `ChatRoomActivity` and the tenant inline chat in `ChatHubActivity`.
+- Client depends on the matching `firestore.rules`: deploy rules together with the app.
+- Each notification is written on its own (a large batch exceeds the rules access-call limit).
+
 ## Workflow Guide
 - Working process standard: `docs/WORKFLOW_GUIDE.md`
 - Follow this guide for batching changes, validation, and clean commits.

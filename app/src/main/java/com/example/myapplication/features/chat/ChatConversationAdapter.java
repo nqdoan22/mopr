@@ -11,8 +11,10 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.example.myapplication.R;
 import com.example.myapplication.features.chat.model.ChatConversation;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class ChatConversationAdapter extends RecyclerView.Adapter<ChatConversationAdapter.ViewHolder> {
 
@@ -47,6 +49,9 @@ public class ChatConversationAdapter extends RecyclerView.Adapter<ChatConversati
         ChatConversation item = items.get(position);
         holder.title.setText(item.title != null ? item.title : "...");
         holder.subtitle.setText(item.subtitle != null ? item.subtitle : "");
+        holder.time.setText(item.lastMessageAt != null
+                ? new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(item.lastMessageAt.toDate())
+                : "");
         if (item.unreadCount > 0) {
             holder.unreadBadge.setVisibility(View.VISIBLE);
             holder.unreadBadge.setText(item.unreadCount > 99 ? "99+" : String.valueOf(item.unreadCount));
@@ -67,12 +72,14 @@ public class ChatConversationAdapter extends RecyclerView.Adapter<ChatConversati
         final TextView title;
         final TextView subtitle;
         final TextView unreadBadge;
+        final TextView time;
 
         ViewHolder(@NonNull View itemView) {
             super(itemView);
             title = itemView.findViewById(R.id.tvConversationTitle);
             subtitle = itemView.findViewById(R.id.tvConversationSubtitle);
             unreadBadge = itemView.findViewById(R.id.tvConversationUnreadBadge);
+            time = itemView.findViewById(R.id.tvConversationTime);
         }
     }
 }

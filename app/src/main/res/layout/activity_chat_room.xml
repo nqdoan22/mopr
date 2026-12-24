@@ -2,6 +2,7 @@
 <androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
+    android:id="@+id/rootChatRoom"
     android:layout_height="match_parent"
     android:background="#F4F7FB"
     android:fitsSystemWindows="false">
@@ -73,6 +74,17 @@
             android:paddingHorizontal="12dp"
             android:paddingTop="12dp"
             android:paddingBottom="8dp" />
+
+        <TextView
+        android:id="@+id/tvMessagesEmpty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:padding="24dp"
+        android:text="@string/chat_no_messages"
+        android:textColor="#6F7D90"
+        android:textSize="14sp"
+        android:visibility="gone" />
 
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"

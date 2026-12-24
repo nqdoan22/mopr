@@ -2,6 +2,7 @@
 <androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
+    android:id="@+id/rootChatHub"
     android:layout_height="match_parent"
     android:background="#F4F7FB"
     android:fitsSystemWindows="false">
@@ -46,6 +47,18 @@
         android:padding="12dp"
         app:layout_behavior="@string/appbar_scrolling_view_behavior" />
 
+    <TextView
+        android:id="@+id/tvConversationsEmpty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:padding="24dp"
+        android:text="@string/chat_no_conversations"
+        android:textColor="#6F7D90"
+        android:textSize="14sp"
+        android:visibility="gone"
+        app:layout_behavior="@string/appbar_scrolling_view_behavior" />
+
     <LinearLayout
         android:id="@+id/layoutTenantInlineChat"
         android:layout_width="match_parent"
@@ -63,6 +76,17 @@
             android:paddingHorizontal="12dp"
             android:paddingTop="12dp"
             android:paddingBottom="8dp" />
+
+        <TextView
+        android:id="@+id/tvTenantInlineEmpty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:padding="24dp"
+        android:text="@string/chat_no_messages"
+        android:textColor="#6F7D90"
+        android:textSize="14sp"
+        android:visibility="gone" />
 
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"

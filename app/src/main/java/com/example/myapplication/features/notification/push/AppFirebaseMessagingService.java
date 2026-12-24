@@ -1,6 +1,7 @@
 package com.example.myapplication.features.notification.push;
 
 import com.example.myapplication.R;
+import com.example.myapplication.features.notification.ChatForegroundState;
 import com.example.myapplication.features.notification.NotificationDisplayUtil;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
@@ -62,6 +63,10 @@ public class AppFirebaseMessagingService extends FirebaseMessagingService {
             body = "";
         }
 
-        NotificationDisplayUtil.showChatNotification(this, title, body);
+        String conversationId = remoteMessage.getData().get("conversationId");
+        if (conversationId != null && conversationId.equals(ChatForegroundState.getActiveConversationId())) {
+            return;
+        }
+        NotificationDisplayUtil.showChatNotification(this, title, body, conversationId);
     }
 }

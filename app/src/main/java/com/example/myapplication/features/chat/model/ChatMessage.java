@@ -8,6 +8,8 @@ public class ChatMessage {
     public String senderName;
     public String text;
     public Timestamp createdAt;
+    /** Đã ghi trên máy nhưng máy chủ chưa xác nhận. */
+    public boolean pending;
 
     public ChatMessage() {
     }

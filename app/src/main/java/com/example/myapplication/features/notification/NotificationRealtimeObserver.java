@@ -95,7 +95,7 @@ public class NotificationRealtimeObserver {
 
                         String title = change.getDocument().getString("title");
                         String body = change.getDocument().getString("body");
-                        NotificationDisplayUtil.showChatNotification(appContext, title, body);
+                        NotificationDisplayUtil.showChatNotification(appContext, title, body, conversationId);
                     }
                 });
     }
